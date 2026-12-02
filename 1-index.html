@@ -1,0 +1,65 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>STaM דמו - צפייה בלבד</title>
+<style>body{font:16px/1.5 system-ui;background:#f6efe3;color:#3b2a14;max-width:720px;margin:0 auto;padding:16px}
+.banner{background:#b3261e;color:#fff;padding:8px 12px;border-radius:8px;font-weight:700;text-align:center;margin-bottom:10px}
+header{background:#9a6a1e;color:#fff;padding:10px 14px;border-radius:12px;margin-bottom:10px}
+.card{background:#fffaf1;border:1px solid #e3d5ba;border-radius:12px;padding:12px;margin:10px 0}
+input,button{font:inherit;padding:10px;width:100%;box-sizing:border-box;margin:4px 0}
+button{background:#9a6a1e;color:#fff;border:0;border-radius:8px;cursor:pointer}
+img.ph{width:100%;border-radius:10px;border:1px solid #e3d5ba}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.mut{color:#8a7658;font-size:13px}
+table{width:100%;border-collapse:collapse}td,th{padding:4px 6px;border-bottom:1px solid #eee;text-align:right;font-size:14px}
+</style></head><body>
+<div class="banner">הדגמה בלבד - כל הנתונים מומצאים</div>
+<div class="card" id="pairbox">
+<h3>כניסה לצופה</h3>
+<label>כתובת ה-endpoint</label><input id="ep" dir="ltr" value="https://script.google.com/macros/s/AKfycbyxIKqscU-OX-PvvXvfOHkATEJkllplG9xn1-AEyU4I87gSRs_6vgszefJOK-xfJY8qkw/exec">
+<label>קוד הצימוד החד-פעמי שקיבלת</label><input id="pc" inputmode="numeric" maxlength="6" placeholder="6 ספרות">
+<button id="pairbtn">כניסה</button><div class="mut" id="perr"></div></div>
+<div id="view" style="display:none">
+<header><b>עותק לצפייה בלבד</b> · <span class="mut" id="upd"></span><div class="mut">אי אפשר לשנות כאן כלום</div></header>
+<div class="card"><h3>הזמנות</h3><table id="orders"></table></div>
+<div class="card"><h3>כתיבה השבוע</h3><div id="writing"></div></div>
+<div class="card"><h3>תלמידים</h3><table id="students"></table></div>
+<div class="card"><h3>תמונות</h3><div class="grid" id="photos"></div></div>
+<button id="ref">רענון</button></div>
+<script>
+var $=function(id){return document.getElementById(id)};
+var EP='',VK='';
+async function call(method,p){p=p||{};p.method=method;if(VK)p.key=VK;
+ var r=await fetch(EP,{method:'POST',credentials:'omit',headers:{'Content-Type':'text/plain'},body:JSON.stringify(p)});
+ var j=await r.json();if(!j.ok)throw new Error(j.err);return j;}
+function b64toUrl(b64){var bin=atob(b64),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);return URL.createObjectURL(new Blob([u],{type:'image/png'}));}
+async function load(){
+ var m=await call('manifest');
+ $('upd').textContent='עודכן: '+(m.state&&m.state.updated_at||'-');
+ var cells=[],from=0,total=m.state?m.state.cells:0;
+ while(from<total){var r=await call('state_read',{from:from,count:20});cells=cells.concat(r.cells);from+=r.cells.length;}
+ var S=JSON.parse(cells.join(''));
+ $('orders').innerHTML='<tr><th>הזמנה</th><th>פריט</th><th>סטטוס</th><th>יעד</th></tr>'+S.orders.map(function(o){
+  return '<tr><td>'+o.name+'</td><td>'+o.item+'</td><td>'+o.status+'</td><td>'+o.due+'</td></tr>'}).join('');
+ var wk=S.writing.reduce(function(a,w){return a+w.words},0);
+ $('writing').textContent=wk+' מילים מתוך יעד '+S.weekly_goal+' (דמו)';
+ $('students').innerHTML='<tr><th>שם</th><th>קורס</th><th>תרגול</th></tr>'+S.students.map(function(s){
+  return '<tr><td>'+s.name+'</td><td>'+s.course+'</td><td>'+s.practice_min+' דק׳</td></tr>'}).join('');
+ $('photos').innerHTML='';
+ for(var i=0;i<m.photos.length;i++){var ph=m.photos[i],b64='',off=0;
+  while(true){var pr=await call('photo_read',{hash:ph.hash,offset:off});b64+=pr.chunk;off+=pr.chunk.length;if(pr.done)break;}
+  var img=document.createElement('img');img.className='ph';img.src=b64toUrl(b64);img.title=ph.label;
+  $('photos').appendChild(img);}
+}
+$('pairbtn').onclick=async function(){try{
+ EP=$('ep').value.trim();
+ var r=await fetch(EP,{method:'POST',credentials:'omit',headers:{'Content-Type':'text/plain'},
+  body:JSON.stringify({method:'pair_claim',code:$('pc').value.trim()})});
+ var j=await r.json();if(!j.ok)throw new Error(j.err==='bad_code'?'קוד שגוי':'הקוד פג תוקף');
+ VK=j.view_key;localStorage.setItem('stamview_ep',EP);localStorage.setItem('stamview_key',VK);
+ $('pairbox').style.display='none';$('view').style.display='block';await load();
+}catch(e){$('perr').textContent='שגיאה: '+e.message}};
+$('ref').onclick=function(){load().catch(function(e){alert(e.message)})};
+(function(){var ep=localStorage.getItem('stamview_ep'),k=localStorage.getItem('stamview_key');
+ if(ep&&k){EP=ep;VK=k;$('pairbox').style.display='none';$('view').style.display='block';load().catch(function(){
+  localStorage.removeItem('stamview_key');location.reload();});}})();
+</script></body></html>
