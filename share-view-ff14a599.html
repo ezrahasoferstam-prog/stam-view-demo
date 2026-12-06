@@ -1,0 +1,27 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>עזרא הסופר · צפייה</title>
+<style>:root{color-scheme:light dark}body{margin:0;font-family:system-ui,'Segoe UI',Arial,sans-serif;background:#f4ecd8;color:#2b2418;padding:14px 14px 30px;max-width:460px;margin-inline:auto}@media(prefers-color-scheme:dark){body{background:#14110c;color:#f1e9d8}.cd{background:#1f1b14!important;border-color:#3a3427!important}}
+.tp{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}h2{margin:0;font-size:22px;color:#a8741a}.cd{background:#fffdf7;border:1px solid #ddd;border-radius:20px;padding:14px;margin:0 0 12px}.cd h4{margin:0 0 8px;font-size:18px;color:#a8741a}
+.it{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-top:1px solid #8884;font-size:15px}.it:first-of-type{border-top:0}.it em{font-style:normal;opacity:.65;font-size:13px}.pill{display:inline-block;padding:2px 10px;border-radius:12px;border:1px solid #8886;font-size:13px;font-weight:700;white-space:nowrap}
+button{min-height:44px;border-radius:14px;border:1.5px solid #a8741a;background:transparent;color:inherit;font:700 15px inherit;font-family:inherit;padding:0 14px}.pri{background:#a8741a;color:#fff;width:100%;margin-top:8px}input{width:100%;box-sizing:border-box;min-height:50px;font:800 26px monospace;text-align:center;border-radius:14px;border:1.5px solid #8886;direction:ltr}.mu{opacity:.65;font-size:13px;margin:0 0 10px}.er{color:#A3261E;font-size:14px}</style></head><body>
+<div class="tp"><h2>עזרא הסופר</h2><button id="rf" hidden>רענון</button></div>
+<div id="pair" class="cd" hidden><h4>חיבור</h4><p>הזינו את הקוד שקיבלתם.</p><input id="pc" inputmode="numeric" maxlength="6" placeholder="000000"><button class="pri" id="pb">התחברות</button><p class="er" id="pe"></p></div>
+<div id="view" hidden></div>
+<script>
+var $=function(i){return document.getElementById(i)},DAYS=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'];
+function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function ls(k,v){try{if(v===undefined)return localStorage.getItem(k)||'';if(v)localStorage.setItem(k,v);else localStorage.removeItem(k)}catch(e){return ''}}
+var EP=ls('rvv_ep'),VK=ls('rvv_key');
+(function(){var m=/[#&]e=([^&]+)/.exec(location.hash);if(m){try{var e=decodeURIComponent(m[1]);if(/^https:\/\/script\.google\.com\/macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(e)){EP=e;ls('rvv_ep',e)}}catch(x){}history.replaceState(null,'',location.pathname)}})();
+async function call(method,p){p=Object.assign({},p||{},{method:method});if(VK&&method!=='pair_claim')p.key=VK;var r=await fetch(EP,{method:'POST',credentials:'omit',headers:{'Content-Type':'text/plain'},body:JSON.stringify(p)});var j=await r.json();if(!j.ok)throw new Error(j.err||'fail');return j}
+function ago(iso){var s=Math.round((Date.now()-new Date(iso))/1000);if(s<60)return 'ממש עכשיו';var m=Math.round(s/60);if(m<60)return 'לפני '+m+' דקות';var h=Math.round(m/60);if(h<48)return 'לפני '+h+' שעות';return 'לפני '+Math.round(h/24)+' ימים'}
+async function load(){try{var r=await call('share_read'),s=r.snapshot,h='<p class="mu">עודכן '+ago(r.updated_at)+'</p>';
+ h+='<div class="cd"><h4>הזמנות</h4>'+(s.orders.length?s.orders.map(function(x){return '<div class="it"><div><b>'+esc(x.name)+'</b><br><em>'+esc(x.item)+(x.due?' · עד '+esc(x.due.split('-').reverse().join('.')):'')+'</em></div><span class="pill">'+esc(x.status)+'</span></div>'}).join(''):'<p>אין הזמנות פתוחות</p>')+'</div>';
+ h+='<div class="cd"><h4>כתיבה</h4><div class="it"><span>היום</span><b>'+(s.writing.today|0)+' מילים</b></div><div class="it"><span>השבוע</span><b>'+(s.writing.week|0)+' מילים</b></div></div>';
+ h+='<div class="cd"><h4>מערכת שיעורים</h4>'+(s.lessons.length?s.lessons.map(function(l){return '<div class="it"><b>'+esc(l.name)+'</b><span>'+l.days.map(function(d){return DAYS[d]}).join(', ')+' · '+esc(l.start)+'–'+esc(l.end)+'</span></div>'}).join(''):'<p>אין שיעורים</p>')+'</div>';
+ $('view').innerHTML=h;$('view').hidden=false;$('pair').hidden=true;$('rf').hidden=false}
+ catch(e){if(e.message==='auth'){ls('rvv_key','');VK='';show()}else{$('view').innerHTML='<p class="er">'+(e.message==='empty'?'עדיין לא נשלח מידע':'לא הצלחתי לטעון. נסו שוב')+'</p>';$('view').hidden=false;$('rf').hidden=false}}}
+function show(){$('view').hidden=true;$('rf').hidden=true;$('pair').hidden=false}
+$('pb').onclick=async function(){$('pe').textContent='';try{var r=await call('pair_claim',{code:$('pc').value.trim()});VK=r.view_key;ls('rvv_key',VK);await load()}catch(e){$('pe').textContent=e.message==='bad_code'?'קוד שגוי':'הקוד פג תוקף או שהחיבור לא זמין'}};
+$('rf').onclick=load;
+if(EP&&VK)load();else show();
+</script></body></html>

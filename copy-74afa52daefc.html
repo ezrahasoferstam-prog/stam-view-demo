@@ -1,0 +1,129 @@
+<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>הקוד להדבקה</title>
+<style>body{margin:0;font-family:system-ui,Arial,sans-serif;background:#f4ecd8;color:#2b2418;padding:16px;max-width:480px;margin-inline:auto;font-size:18px;line-height:1.5}
+h1{font-size:22px;color:#a8741a;margin:0 0 10px}ol{padding-inline-start:22px;margin:0 0 16px}li{margin:0 0 12px}
+button{display:block;width:100%;min-height:64px;border:0;border-radius:18px;background:#a8741a;color:#fff;font:800 22px inherit;font-family:inherit;margin:14px 0}
+#ok{display:none;text-align:center;font-weight:800;color:#2E6B32;font-size:20px}textarea{width:100%;height:120px;box-sizing:border-box;direction:ltr;font:12px monospace}b{color:#a8741a}</style></head><body>
+<h1>הדבקת הקוד</h1>
+<button id="cp">העתק הכל</button><div id="ok">הועתק. עכשיו חזור ל-Apps Script והדבק.</div>
+<textarea id="t" readonly>/** STaM view-only share receiver. POST only. Keys travel in the body, never in the URL.
+ *  Stores ONLY: open orders (name, item, status, due), writing totals (today, week), lesson schedule.
+ *  Anything else in a request is dropped by sanitize_ before it is stored. */
+var CELL_=40000, MAX_CHARS_=400000, PAIR_TTL_MS_=600000, PAIR_TRIES_=5, SETUP_TRIES_=5;
+function ok_(o){o=o||{};o.ok=true;return o;}
+function err_(c){return {ok:false,err:c};}
+function str_(v,n){return String(v==null?&#x27;&#x27;:v).slice(0,n);}
+function num_(v){v=Number(v);return isFinite(v)&amp;&amp;v&gt;=0?Math.min(Math.floor(v),1000000):0;}
+function sanitize_(s){
+  s=s||{};var out={orders:[],writing:{today:0,week:0},lessons:[]},i,a,x;
+  a=Array.isArray(s.orders)?s.orders.slice(0,300):[];
+  for(i=0;i&lt;a.length;i++){x=a[i]||{};out.orders.push({name:str_(x.name,60),item:str_(x.item,60),status:str_(x.status,30),due:/^\d{4}-\d{2}-\d{2}$/.test(String(x.due||&#x27;&#x27;))?x.due:&#x27;&#x27;});}
+  out.writing.today=num_(s.writing&amp;&amp;s.writing.today);out.writing.week=num_(s.writing&amp;&amp;s.writing.week);
+  a=Array.isArray(s.lessons)?s.lessons.slice(0,50):[];
+  for(i=0;i&lt;a.length;i++){x=a[i]||{};
+    var d=(Array.isArray(x.days)?x.days:[]).filter(function(v){return typeof v===&#x27;number&#x27;&amp;&amp;v&gt;=0&amp;&amp;v&lt;=6&amp;&amp;v%1===0;}).slice(0,7);
+    var t=function(v){return /^\d{2}:\d{2}$/.test(String(v||&#x27;&#x27;))?v:&#x27;&#x27;;};
+    out.lessons.push({name:str_(x.name,60),days:d,start:t(x.start),end:t(x.end)});}
+  return out;
+}
+function handleCore_(method,p,S){
+  p=p||{};
+  if(method===&#x27;admin_claim&#x27;)return adminClaim_(p,S);
+  if(method===&#x27;pair_claim&#x27;)return pairClaim_(p,S);
+  var admin=S.adminKey(),view=S.viewKey();
+  var isAdmin=!!admin&amp;&amp;!!p.key&amp;&amp;p.key===admin;
+  var isView=!!view&amp;&amp;!!p.key&amp;&amp;p.key===view;
+  if(!isAdmin&amp;&amp;!isView)return err_(&#x27;auth&#x27;);
+  switch(method){
+    case &#x27;status&#x27;:      return isAdmin?ok_({meta:S.getMeta(),paired:!!S.viewKey()}):err_(&#x27;admin_only&#x27;);
+    case &#x27;share_put&#x27;:   return isAdmin?sharePut_(p,S):err_(&#x27;admin_only&#x27;);
+    case &#x27;pair_create&#x27;: return isAdmin?pairCreate_(S):err_(&#x27;admin_only&#x27;);
+    case &#x27;share_clear&#x27;: return isAdmin?shareClear_(S):err_(&#x27;admin_only&#x27;);
+    case &#x27;share_read&#x27;:  return isView?shareRead_(S):err_(&#x27;view_only&#x27;);
+    default: return err_(&#x27;unknown_method&#x27;);
+  }
+}
+function adminClaim_(p,S){
+  if(S.adminKey())return err_(&#x27;already_claimed&#x27;);
+  var sc=S.getSetup();
+  if(!sc||!sc.code)return err_(&#x27;no_setup&#x27;);
+  if(sc.tries&gt;=SETUP_TRIES_){S.setSetup(null);return err_(&#x27;no_setup&#x27;);}
+  if(String(p.code||&#x27;&#x27;)!==sc.code){sc.tries++;S.setSetup(sc);return err_(&#x27;bad_code&#x27;);}
+  S.setSetup(null);var k=S.newKey();S.setAdminKey(k);
+  return ok_({admin_key:k});
+}
+function sharePut_(p,S){
+  var snap=sanitize_(p.snapshot),text=JSON.stringify(snap);
+  if(text.length&gt;MAX_CHARS_)return err_(&#x27;too_large&#x27;);
+  var n=Math.ceil(text.length/CELL_)||1,i,old=S.getMeta();
+  for(i=0;i&lt;n;i++)S.setCell(&#x27;SH&#x27;+i,&#x27;Z&#x27;+text.slice(i*CELL_,(i+1)*CELL_));
+  if(old&amp;&amp;old.cells&gt;n)for(i=n;i&lt;old.cells;i++)S.delCell(&#x27;SH&#x27;+i);
+  var meta={cells:n,chars:text.length,updated_at:new Date(S.now()).toISOString()};
+  S.setMeta(meta);return ok_({updated_at:meta.updated_at,orders:snap.orders.length});
+}
+function shareRead_(S){
+  var m=S.getMeta();if(!m)return err_(&#x27;empty&#x27;);
+  var parts=[],i,c;for(i=0;i&lt;m.cells;i++){c=S.getCell(&#x27;SH&#x27;+i);if(c==null)return err_(&#x27;missing_cell&#x27;);parts.push(c.slice(1));}
+  return ok_({snapshot:JSON.parse(parts.join(&#x27;&#x27;)),updated_at:m.updated_at});
+}
+function shareClear_(S){
+  var m=S.getMeta(),i;if(m)for(i=0;i&lt;m.cells;i++)S.delCell(&#x27;SH&#x27;+i);
+  S.setMeta(null);S.setViewKey(&#x27;&#x27;);S.setPair(null);return ok_({cleared:true});
+}
+function pairCreate_(S){
+  var code=(&#x27;000000&#x27;+Math.floor(S.rand()*1000000)).slice(-6),exp=S.now()+PAIR_TTL_MS_;
+  S.setPair({code:code,expires:exp,tries:0});return ok_({code:code,expires:new Date(exp).toISOString()});
+}
+function pairClaim_(p,S){
+  var pr=S.getPair();
+  if(!pr||S.now()&gt;pr.expires)return err_(&#x27;pair_expired&#x27;);
+  if(pr.tries&gt;=PAIR_TRIES_){S.setPair(null);return err_(&#x27;pair_expired&#x27;);}
+  if(String(p.code||&#x27;&#x27;)!==pr.code){pr.tries++;S.setPair(pr);return err_(&#x27;bad_code&#x27;);}
+  S.setPair(null);S.setViewKey(S.newKey());return ok_({view_key:S.viewKey()});
+}
+function makeStore_(){
+  var props=PropertiesService.getScriptProperties(),sid=props.getProperty(&#x27;SHEET_ID&#x27;);
+  if(!sid)throw new Error(&#x27;run setup() first&#x27;);
+  var sh=SpreadsheetApp.openById(sid).getSheetByName(&#x27;kv&#x27;);
+  function js(k){var s=props.getProperty(k);return s?JSON.parse(s):null;}
+  function sj(k,o){if(o)props.setProperty(k,JSON.stringify(o));else props.deleteProperty(k);}
+  return {
+    adminKey:function(){return props.getProperty(&#x27;ADMIN_KEY&#x27;)||&#x27;&#x27;;},
+    setAdminKey:function(k){props.setProperty(&#x27;ADMIN_KEY&#x27;,k);},
+    viewKey:function(){return props.getProperty(&#x27;VIEW_KEY&#x27;)||&#x27;&#x27;;},
+    setViewKey:function(k){if(k)props.setProperty(&#x27;VIEW_KEY&#x27;,k);else props.deleteProperty(&#x27;VIEW_KEY&#x27;);},
+    getPair:function(){return js(&#x27;PAIR&#x27;);},setPair:function(o){sj(&#x27;PAIR&#x27;,o);},
+    getSetup:function(){return js(&#x27;SETUP&#x27;);},setSetup:function(o){sj(&#x27;SETUP&#x27;,o);},
+    now:function(){return Date.now();},rand:function(){return Math.random();},
+    newKey:function(){return Utilities.getUuid().replace(/-/g,&#x27;&#x27;)+Utilities.getUuid().replace(/-/g,&#x27;&#x27;);},
+    getCell:function(k){var v=readKv_(sh,k);return v===&#x27;&#x27;?null:v;},
+    setCell:function(k,v){writeKv_(sh,k,v);},delCell:function(k){delKv_(sh,k);},
+    getMeta:function(){var v=readKv_(sh,&#x27;META&#x27;);return v?JSON.parse(v):null;},
+    setMeta:function(m){if(m)writeKv_(sh,&#x27;META&#x27;,JSON.stringify(m));else delKv_(sh,&#x27;META&#x27;);}
+  };
+}
+function readKv_(sh,k){var r=sh.getRange(&#x27;A1:B300&#x27;).getValues();for(var i=0;i&lt;r.length;i++){if(r[i][0]===k)return String(r[i][1]);if(r[i][0]===&#x27;&#x27;&amp;&amp;r[i][1]===&#x27;&#x27;)break;}return &#x27;&#x27;;}
+function writeKv_(sh,k,v){var r=sh.getRange(&#x27;A1:A300&#x27;).getValues();for(var i=0;i&lt;r.length;i++){if(r[i][0]===k){sh.getRange(i+1,2).setValue(v);return;}if(r[i][0]===&#x27;&#x27;){sh.getRange(i+1,1).setValue(k);sh.getRange(i+1,2).setValue(v);return;}}throw new Error(&#x27;kv full&#x27;);}
+function delKv_(sh,k){var r=sh.getRange(&#x27;A1:A300&#x27;).getValues();for(var i=0;i&lt;r.length;i++){if(r[i][0]===k){sh.deleteRow(i+1);return;}if(r[i][0]===&#x27;&#x27;)return;}}
+function out_(o){return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);}
+function doGet(){return out_({ok:false,err:&#x27;post_required&#x27;});}
+function doPost(e){
+  var lock=LockService.getScriptLock();lock.waitLock(20000);
+  try{var p=JSON.parse((e&amp;&amp;e.postData&amp;&amp;e.postData.contents)||&#x27;{}&#x27;);var m=p.method;delete p.method;return out_(handleCore_(m,p,makeStore_()));}
+  catch(ex){return out_({ok:false,err:&#x27;bad_request&#x27;});}
+  finally{lock.releaseLock();}
+}
+/** Run once in the Apps Script editor. Creates the Sheet and a one-time setup code that is shown ONLY in this log.
+ *  Ezra types that code into the app once; the app then receives its own key. Run again only to reset the setup code. */
+function setup(){
+  var props=PropertiesService.getScriptProperties();
+  if(!props.getProperty(&#x27;SHEET_ID&#x27;)){var ss=SpreadsheetApp.create(&#x27;stam-share-kv&#x27;);ss.getSheets()[0].setName(&#x27;kv&#x27;);props.setProperty(&#x27;SHEET_ID&#x27;,ss.getId());}
+  if(!props.getProperty(&#x27;ADMIN_KEY&#x27;)){var c=(&#x27;00000000&#x27;+Math.floor(Math.random()*100000000)).slice(-8);props.setProperty(&#x27;SETUP&#x27;,JSON.stringify({code:c,tries:0}));Logger.log(&#x27;One-time setup code (type it once in the app): &#x27;+c);}
+  else Logger.log(&#x27;Already claimed. Nothing to do.&#x27;);
+}
+</textarea>
+<script>
+var t=document.getElementById('t');
+document.getElementById('cp').onclick=function(){var done=function(){document.getElementById('ok').style.display='block'};
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t.value).then(done,function(){t.focus();t.select();t.setSelectionRange(0,t.value.length);try{document.execCommand('copy');done()}catch(e){}})}
+ else{t.focus();t.select();t.setSelectionRange(0,t.value.length);try{document.execCommand('copy');done()}catch(e){}}};
+</script></body></html>
